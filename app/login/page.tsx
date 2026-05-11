@@ -14,7 +14,18 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      await signInWithPopup(firebaseAuth(), googleProvider);
+      const result = await signInWithPopup(firebaseAuth(), googleProvider);
+      const idToken = await result.user.getIdToken();
+
+      const resp = await fetch("/api/session", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ idToken }),
+      });
+      if (!resp.ok) {
+        const data = (await resp.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error ?? "Session failed");
+      }
       window.location.href = "/app";
     } catch (e) {
       setError(e instanceof Error ? e.message : "Sign-in failed");
@@ -32,30 +43,20 @@ export default function LoginPage() {
           />
           Halo
         </Link>
-        <h1 className="mt-8 text-3xl font-semibold tracking-tight">
-          Welcome in.
-        </h1>
+        <h1 className="mt-8 text-3xl font-semibold tracking-tight">Welcome in.</h1>
         <p className="mt-2 text-sm text-muted">
-          Connect your Google account to let Halo take over your inbox.
+          Sign in with Google. After that, you’ll grant Halo access to your inbox.
         </p>
 
-        <Button
-          onClick={signIn}
-          disabled={busy}
-          size="lg"
-          className="mt-8 w-full"
-        >
+        <Button onClick={signIn} disabled={busy} size="lg" className="mt-8 w-full">
           {busy ? "Opening Google…" : "Continue with Google"}
         </Button>
 
-        {error && (
-          <p className="mt-4 text-sm text-red-300">{error}</p>
-        )}
+        {error && <p className="mt-4 text-sm text-red-300">{error}</p>}
 
         <p className="mt-8 text-xs text-muted">
           By continuing you agree to our{" "}
-          <Link href="/terms" className="underline hover:text-fg">terms</Link>{" "}
-          and{" "}
+          <Link href="/terms" className="underline hover:text-fg">terms</Link>{" "}and{" "}
           <Link href="/privacy" className="underline hover:text-fg">privacy policy</Link>.
         </p>
       </div>
