@@ -1,6 +1,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { claude, HALO_MODEL } from "@/lib/claude";
 import type { InboxMessage } from "@/lib/gmail";
+import type { ToneProfile } from "@/lib/tone";
 
 export type Priority = "urgent" | "reply" | "fyi" | "noise";
 
@@ -8,10 +9,13 @@ export interface BriefingItem {
   id: string;
   threadId: string;
   from: string;
+  to: string;
   subject: string;
   priority: Priority;
   reason: string;
   draftReply: string | null;
+  messageIdHeader: string;
+  references: string;
 }
 
 export interface Briefing {
@@ -21,7 +25,7 @@ export interface Briefing {
   noiseCount: number;
 }
 
-const SYSTEM_PROMPT = `You are Halo, an AI inbox agent. You receive a list of recent emails and produce a one-screen morning briefing.
+const SYSTEM_BASE = `You are Halo, an AI inbox agent. You receive a list of recent emails and produce a one-screen morning briefing.
 
 Output STRICT JSON only — no prose, no markdown — matching this TypeScript type:
 
@@ -31,7 +35,7 @@ type Out = {
     id: string;
     priority: "urgent" | "reply" | "fyi" | "noise";
     reason: string; // why it has this priority, max 14 words
-    draftReply: string | null; // only for priority "urgent" or "reply"; null otherwise. Plain text, matches user's tone (concise, professional, friendly).
+    draftReply: string | null; // only for priority "urgent" or "reply"; null otherwise.
   }>;
 };
 
@@ -39,9 +43,20 @@ Rules:
 - "urgent": time-sensitive, needs human action today.
 - "reply": expects a reply but not urgent.
 - "fyi": informational, no action.
-- "noise": newsletter, automated, marketing — should be archived/unsubscribed.
-- For "noise", set draftReply to null.
-- Be ruthless. Most newsletter-y mail is noise.`;
+- "noise": newsletter, automated, marketing — should be archived.
+- For "noise" and "fyi", set draftReply to null.
+- Be ruthless. Most newsletter-y mail is noise.
+- Drafted replies must be plain text and sound exactly like the user (see tone profile if provided).`;
+
+function toneSection(tone: ToneProfile | null): string {
+  if (!tone) return "";
+  return `\n\nUser tone profile (match this exactly):
+- Voice: ${tone.summary}
+- Language: ${tone.language}
+- Sign-off: ${tone.signoff}
+- Habits: ${tone.preferences.join("; ")}
+${tone.signatures.length ? `- Recurring phrases: ${tone.signatures.join("; ")}` : ""}`;
+}
 
 function extractJson(text: string): string {
   const start = text.indexOf("{");
@@ -50,7 +65,10 @@ function extractJson(text: string): string {
   return text.slice(start, end + 1);
 }
 
-export async function generateBriefing(messages: InboxMessage[]): Promise<Briefing> {
+export async function generateBriefing(
+  messages: InboxMessage[],
+  tone: ToneProfile | null,
+): Promise<Briefing> {
   if (messages.length === 0) {
     return {
       generatedAt: Date.now(),
@@ -70,7 +88,7 @@ export async function generateBriefing(messages: InboxMessage[]): Promise<Briefi
   const response = await claude().messages.create({
     model: HALO_MODEL,
     max_tokens: 2048,
-    system: SYSTEM_PROMPT,
+    system: SYSTEM_BASE + toneSection(tone),
     messages: [
       {
         role: "user",
@@ -103,10 +121,13 @@ export async function generateBriefing(messages: InboxMessage[]): Promise<Briefi
         id: it.id,
         threadId: m.threadId,
         from: m.from,
+        to: m.to,
         subject: m.subject,
         priority: it.priority,
         reason: it.reason,
         draftReply: it.draftReply,
+        messageIdHeader: m.messageIdHeader,
+        references: m.references,
       } satisfies BriefingItem;
     })
     .filter((x): x is BriefingItem => x !== null);

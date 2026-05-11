@@ -55,5 +55,17 @@ export async function GET(req: NextRequest) {
       { merge: true },
     );
 
+  // Kick off tone training in the background so the first briefing already
+  // sounds like the user. We do not await — the redirect should be instant,
+  // and the briefing endpoint will use whatever profile exists at that moment.
+  void (async () => {
+    try {
+      const { trainTone } = await import("@/lib/tone");
+      await trainTone(user.uid);
+    } catch {
+      // Non-fatal: briefing still works without a tone profile.
+    }
+  })();
+
   return NextResponse.redirect(new URL(`/app?gmail=connected`, appUrl));
 }
